@@ -32,11 +32,12 @@ http.Response _tile({
 );
 
 /// Waits for the cache's background disk writes, which are real file I/O.
-Future<void> _until(bool Function() done) async {
-  for (var i = 0; i < 200 && !done(); i++) {
+Future<void> _until(FutureOr<bool> Function() done) async {
+  for (var i = 0; i < 500; i++) {
+    if (await done()) return;
     await Future<void>.delayed(const Duration(milliseconds: 10));
   }
-  expect(done(), isTrue, reason: 'timed out waiting for the disk');
+  fail('timed out waiting for the disk');
 }
 
 void main() {
@@ -84,9 +85,13 @@ void main() {
 
   test('an expired tile is revalidated with its ETag, and a 304 renews '
       'it', () async {
-    final (client, _) = build();
+    final (client, cache) = build();
     await client.get(_cyclosm('a'));
     await _until(() => stored(key).existsSync());
+    Future<void> renewed() async {
+      final want = now.add(const Duration(hours: 24));
+      await _until(() async => (await cache.read(key))?.expires == want);
+    }
 
     now = now.add(const Duration(hours: 25));
     answer = (_) => http.Response('', 304);
@@ -98,13 +103,14 @@ void main() {
 
     // The 304 carried no caching headers, so the tile is renewed for its own
     // lifetime, 24 hours, and not the 7-day default.
-    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await renewed();
     now = now.add(const Duration(hours: 23));
     await client.get(_cyclosm('a'));
     expect(sent, hasLength(2), reason: 'still fresh after 23 hours');
     now = now.add(const Duration(hours: 2));
     await client.get(_cyclosm('a'));
     expect(sent, hasLength(3), reason: 'expired after 25 hours');
+    await renewed(); // no write left in flight when the folder is deleted
   });
 
   test('an expired tile is served when the network fails or the server '
