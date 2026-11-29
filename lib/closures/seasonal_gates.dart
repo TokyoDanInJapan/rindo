@@ -39,9 +39,9 @@ class SeasonalGate {
 /// The month in which somebody last checked [seasonalGates] against the
 /// prefectures' notices. A test fails when this is too long ago, see
 /// test/seasonal_test.dart. Change it only after such a check.
-final seasonalGatesVerified = DateTime.utc(2026, 7);
+final seasonalGatesVerified = DateTime.utc(2026, 11);
 
-/// Curated from the prefectures' 2025–26 winter-closure notices. Update it
+/// Curated from the prefectures' 2026–27 winter-closure notices. Update it
 /// once a year when the annual notices appear, and then update
 /// [seasonalGatesVerified]. The coordinates mark the pass itself.
 const seasonalGates = <SeasonalGate>[
@@ -52,9 +52,9 @@ const seasonalGates = <SeasonalGate>[
     lat: 36.6663,
     lon: 138.5345,
     closesMonth: 11,
-    closesDay: 12,
+    closesDay: 11,
     opensMonth: 4,
-    opensDay: 22,
+    opensDay: 21,
     note: '国道最高地点 2,172 m。噴火警戒レベルによる別途規制あり',
     sourceUrl: 'https://www.shigakogen.gr.jp/road_condition.html',
   ),
@@ -65,9 +65,9 @@ const seasonalGates = <SeasonalGate>[
     lat: 36.0592,
     lon: 138.3472,
     closesMonth: 11,
-    closesDay: 20,
+    closesDay: 19,
     opensMonth: 4,
-    opensDay: 16,
+    opensDay: 15,
     note: '麦草峠 2,127 m',
     sourceUrl:
         'https://www.city.chino.lg.jp/soshiki/kensetsu-suishin/2001.html',
@@ -81,7 +81,7 @@ const seasonalGates = <SeasonalGate>[
     closesMonth: 12,
     closesDay: 25,
     opensMonth: 4,
-    opensDay: 24,
+    opensDay: 23,
     note: '金精峠 2,024 m（トンネル 1,840 m）',
     sourceUrl: 'https://www.pref.tochigi.lg.jp/h05/',
   ),
