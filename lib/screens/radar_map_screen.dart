@@ -4,15 +4,12 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_file_dialog/flutter_file_dialog.dart';
 import 'package:flutter_map/flutter_map.dart';
-import 'package:http/io_client.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import '../closures/closure_repository.dart';
 import '../closures/road_closure.dart';
 import '../jma/jma_api.dart';
-import '../jma/jma_forecast.dart';
 import '../route/gpx_route.dart';
 import '../translate/weather_translation.dart';
 import '../net/asset_monitor.dart';
@@ -26,19 +23,17 @@ import 'radar_map/location_controller.dart';
 import 'radar_map/map_banners.dart';
 import 'radar_map/map_compass.dart';
 import 'radar_map/map_fab_stack.dart';
+import 'radar_map/map_session.dart';
 import 'radar_map/radar_frame_controller.dart';
 import 'radar_map/radar_legend.dart';
 import 'radar_map/radar_map_view.dart';
-import 'radar_map/stored_tile.dart';
 import 'radar_map/weather_sheet.dart';
-import '../translate/language_preference.dart';
-import '../net/tile_disk_cache.dart';
-import '../net/tile_http_client.dart';
 import '../net/tile_status.dart';
 
 /// Rider-centred rain radar over a CyclOSM cycling base map, with nearby road
 /// closures overlaid. One screen, plain setState. The widgets live in
-/// `radar_map/`, and this file owns the state and the layer stack.
+/// `radar_map/`, and so does [MapSession], which owns the controllers and the
+/// wiring between them. This file owns the camera, the sheets and the layout.
 class RadarMapScreen extends StatefulWidget {
   const RadarMapScreen({super.key, this.english});
 
@@ -53,86 +48,29 @@ class _RadarMapScreenState extends State<RadarMapScreen>
     with WidgetsBindingObserver, TickerProviderStateMixin {
   static const _fallbackCenter = LatLng(35.681, 139.767); // Tokyo Station
   static const _initialZoom = 10.0;
-  // A transient closures error banner auto-hides after this.
-  static const _errorLinger = Duration(seconds: 8);
 
   final _mapController = MapController();
 
-  // Every HTTP fetch reports its lifecycle here: the tiles, the JMA indexes
-  // and the closures feeds. The debug sheet can then show what is in flight,
-  // what failed at which zoom, and why.
-  final _assets = AssetMonitor();
-
-  // One shared, deadline-guarded client for every tile layer, base and radar.
-  // It is injected so that flutter_map does not close it when a layer re-keys.
-  // This screen owns its lifecycle. The deadline is what stops a stalled tile
-  // from hanging forever, see tile_http_client.dart.
-  //
-  // The disk cache wraps the monitored client, so a tile served from disk
-  // never shows as network traffic in the debug sheet. It keeps CyclOSM tiles
-  // only, see tile_disk_cache.dart. It lives in the app's cache directory,
-  // which the system may clear when storage runs low.
-  late final _tileCache = TileDiskCache(getApplicationCacheDirectory());
-  late final _tileClient = CachingTileClient(
-    MonitoredClient(tileHttpClient(), _assets),
-    _tileCache,
-  );
-  late final _storedTiles = StoredTileImages(_tileCache);
-
-  // Shared client for the JSON and XML feeds: JMA targetTimes and the closures
-  // sources. Each fetch has its own deadline, but a deadline only stops the
-  // wait, not the socket. The connect timeout is what actually lets go of a
-  // black-holed connection.
-  late final _apiClient = MonitoredClient(
-    IOClient(HttpClient()..connectionTimeout = const Duration(seconds: 10)),
-    _assets,
-  );
-
-  late final _jma = JmaApi(client: _apiClient);
-
-  // Shares the monitored feed client, so a weather fetch shows up in the debug
-  // sheet alongside everything else. It has no state of its own. The sheet
-  // fetches when it opens, and the report dies with it.
-  late final _forecast = JmaForecastApi(client: _apiClient);
-
-  // Closures, translation and the search area all live in the controller. The
-  // search area is the rider, the pin or the route. The screen just drives the
-  // camera and reads the controller's getters.
-  late final ClosuresController _closures = ClosuresController(
+  // The clients, the controllers and the wiring between them. The screen just
+  // drives the camera and reads the controllers' getters.
+  late final _session = MapSession(
     vsync: this,
-    repository: ClosureRepository(client: _apiClient),
+    onFix: _onFix,
+    cacheDir: getApplicationCacheDirectory(),
     english: widget.english,
   );
+
+  AssetMonitor get _assets => _session.assets;
+  ConnectivityMonitor get _connectivity => _session.connectivity;
+  TileStatusMonitor get _tileStatus => _session.tileStatus;
+  ClosuresController get _closures => _session.closures;
+  RadarFrameController get _radar => _session.radar;
+  LocationController get _location => _session.location;
 
   // Greyscale base map by default, like JMA's own nowcast page, so that the
   // radar and the closures stand out. The map view applies the filter, and the
   // palette button toggles this flag.
   bool _greyscale = true;
-
-  // Offline heuristic, tile epoch, banner-dismissed state, cold-start grace.
-  final _connectivity = ConnectivityMonitor();
-
-  // Radar frames: the list and its refresh cycle, the playback, the error
-  // linger, and the fast-reconnect backoff. On success the monitor heals, and
-  // re-keys the tiles if there was an outage. On a frame-set swap the per-tile
-  // bookkeeping resets, so that stale failures do not pin the banner.
-  late final RadarFrameController _radar = RadarFrameController(
-    loadFrames: _jma.getFrames,
-    onLoaded: () {
-      if (_connectivity.heal()) {
-        _tileStatus.reset();
-        _assets.resetRadarFrames();
-      }
-    },
-    onFramesReplaced: () {
-      _tileStatus.reset();
-      _assets.resetRadarFrames();
-    },
-    onReconnect: () => unawaited(_closures.refresh(force: false)),
-  );
-
-  // GPS permission, the position stream, and its recovery on resume.
-  late final LocationController _location = LocationController(onFix: _onFix);
 
   // Camera-follow: on by default, disengaged by a manual pan, a pin or a
   // route.
@@ -148,47 +86,15 @@ class _RadarMapScreenState extends State<RadarMapScreen>
   final _rotation = ValueNotifier<double>(0);
   StreamSubscription<MapEvent>? _mapEvents;
 
-  // Auto-dismiss timer for the transient closures error banner. Location
-  // errors are persistent states, about permission or the service, so they do
-  // not auto-hide.
-  Timer? _closuresErrorTimer;
-  String? _lastClosuresError;
-
-  // Failed-tile bookkeeping for the retry banner that counts failed tiles, and
-  // for the per-tile broken placeholders.
-  final _tileStatus = TileStatusMonitor();
-
-  // What the frame strip and the banners rebuild on, built once so the
-  // scoped builders below keep their subscriptions across screen rebuilds.
-  // The strip listens to the per-frame load states only, not to the monitor
-  // itself, which also notifies for every base-tile request.
-  late final _frameStripInputs = Listenable.merge([
-    _assets.frameStates,
-    _radar,
-  ]);
-  late final _bannerInputs = Listenable.merge([_tileStatus, _radar]);
-
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    // Repaint on any change to the closures, the translation or the search
-    // area.
-    _closures.addListener(_onClosuresChanged);
-    // The epoch and the offline state drive the map stack itself, so these
-    // repaint the whole screen. The radar playback, the 5 Hz asset chatter
-    // and the per-tile failure counts deliberately do NOT. Their consumers
-    // rebuild themselves: the radar layers listen to the frame controller,
-    // and the rest sit in scoped ListenableBuilders in build().
-    _connectivity.addListener(_repaint);
-    _location.addListener(_repaint);
+    _session.repaint.addListener(_repaint);
     _mapEvents = _mapController.mapEventStream.listen(
       (e) => _rotation.value = e.camera.rotation,
     );
-    _radar.start();
-    unawaited(_location.start());
-    // Take the tile cache back under its size limit from the last session.
-    unawaited(_tileCache.trim(force: true));
+    _session.start();
     // First launch only: the data-limits warning, before the map is usable.
     WidgetsBinding.instance.addPostFrameCallback(
       (_) => showFirstRunDisclaimer(context),
@@ -198,18 +104,11 @@ class _RadarMapScreenState extends State<RadarMapScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _closuresErrorTimer?.cancel();
     unawaited(_mapEvents?.cancel());
-    _location.dispose();
-    _radar.dispose();
-    _connectivity.dispose();
+    _session.repaint.removeListener(_repaint);
+    _session.dispose();
     _rotation.dispose();
-    _tileStatus.dispose();
-    _closures.dispose();
     _mapController.dispose();
-    _tileClient.close();
-    _apiClient.close();
-    _assets.dispose();
     super.dispose();
   }
 
@@ -217,36 +116,15 @@ class _RadarMapScreenState extends State<RadarMapScreen>
     if (mounted) setState(() {});
   }
 
-  void _onClosuresChanged() {
-    if (!mounted) return;
-    // Auto-hide a freshly raised closures error after a few seconds. A later
-    // failed fetch raises a new one and arms this timer again.
-    final err = _closures.error;
-    if (err != null && err != _lastClosuresError) {
-      _closuresErrorTimer?.cancel();
-      _closuresErrorTimer = Timer(_errorLinger, () {
-        if (mounted) _closures.dismissError();
-      });
-    }
-    _lastClosuresError = err;
-    setState(() {});
-  }
-
-  /// In the background, stop the GPS, the radar playback and its refresh: a
-  /// hidden map is not worth the battery or the data. Back in front, pick all
-  /// of it up again, and retry location if it had failed. 'inactive' alone,
-  /// such as the permission dialogue or the notification shade, changes
-  /// nothing.
+  /// 'inactive' alone, such as the permission dialogue or the notification
+  /// shade, changes nothing.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     switch (state) {
       case AppLifecycleState.resumed:
-        _radar.resume();
-        unawaited(_location.resume());
-        unawaited(_closures.refresh(force: false));
+        _session.resume();
       case AppLifecycleState.hidden || AppLifecycleState.paused:
-        _radar.suspend();
-        _location.suspend();
+        _session.suspend();
       case AppLifecycleState.inactive || AppLifecycleState.detached:
         break;
     }
@@ -254,9 +132,7 @@ class _RadarMapScreenState extends State<RadarMapScreen>
 
   // ------------------------------------------------------------- location
 
-  void _onFix(LatLng fix) {
-    final first = _closures.rider == null;
-    _closures.setRider(fix); // updates the search area + refreshes closures
+  void _onFix(LatLng fix, {required bool first}) {
     if (_follow || first) {
       _mapController.move(
         fix,
@@ -308,49 +184,9 @@ class _RadarMapScreenState extends State<RadarMapScreen>
     }
   }
 
-  // --------------------------------------------------------- connectivity
-
-  /// Retry every failed tile. Re-key the layers and clear the bookkeeping.
-  void _retryTiles() {
-    _tileStatus.reset();
-    _assets.resetRadarFrames();
-    _connectivity.bumpEpoch();
-  }
-
   /// Compass tap: turn the map back to north-up. onRotationChanged then clears
   /// _rotation, which hides the compass.
   void _faceNorth() => _mapController.rotate(0);
-
-  /// Tile-layer error hook. The monitor filters out the JMA 404s from
-  /// rain-free tiles. Socket-level failures also drive the offline banner.
-  void _onTileError(
-    String layer,
-    TileImage tile,
-    Object error,
-    StackTrace? stackTrace,
-  ) {
-    _tileStatus.recordError(layer, tile.coordinates, error);
-    _connectivity.recordTileError(error);
-  }
-
-  /// The × on an error banner. Clear that error's source, so it stays hidden
-  /// until the condition recurs. Offline keeps its recovery state, and only
-  /// the banner is suppressed, so tiles still refetch when the network
-  /// returns.
-  void _dismissBanner(MapBanner banner) {
-    switch (banner) {
-      case MapBanner.offline:
-        _connectivity.dismissOffline();
-      case MapBanner.tiles:
-        _tileStatus.reset();
-      case MapBanner.radar:
-        _radar.dismissError();
-      case MapBanner.location:
-        _location.dismissError();
-      case MapBanner.closures:
-        _closures.dismissError();
-    }
-  }
 
   // ------------------------------------------------------------------- UI
 
@@ -362,8 +198,8 @@ class _RadarMapScreenState extends State<RadarMapScreen>
           RadarMapView(
             mapController: _mapController,
             closures: _closures,
-            httpClient: _tileClient,
-            storedTiles: _storedTiles,
+            httpClient: _session.tileClient,
+            storedTiles: _session.storedTiles,
             radar: _radar,
             tileEpoch: _connectivity.tileEpoch,
             greyscale: _greyscale,
@@ -381,8 +217,9 @@ class _RadarMapScreenState extends State<RadarMapScreen>
             onShowPlace: _showPlace,
             onShowDetail: _showDetail,
             onOpenUrl: _open,
-            onTileError: _onTileError,
-            onRetryTiles: _retryTiles,
+            onTileError: (layer, tile, error, _) =>
+                _session.recordTileError(layer, tile.coordinates, error),
+            onRetryTiles: _session.retryTiles,
           ),
           SafeArea(
             child: Column(
@@ -392,7 +229,7 @@ class _RadarMapScreenState extends State<RadarMapScreen>
                 // repaint the whole map stack, and it ignores the base-tile
                 // traffic that the debug sheet's monitor also reports.
                 ListenableBuilder(
-                  listenable: _frameStripInputs,
+                  listenable: _session.frameStripInputs,
                   builder: (context, _) => FrameControls(
                     frames: _radar.frames,
                     frameIndex: _radar.frameIndex,
@@ -405,7 +242,7 @@ class _RadarMapScreenState extends State<RadarMapScreen>
                 // Rebuilds per failed-tile count change and radar error,
                 // scoped for the same reason as the frame strip above.
                 ListenableBuilder(
-                  listenable: _bannerInputs,
+                  listenable: _session.bannerInputs,
                   builder: (context, _) => MapBanners(
                     // Hold the connectivity banners during the cold-start
                     // grace, so that a momentary launch gap does not flash
@@ -430,8 +267,8 @@ class _RadarMapScreenState extends State<RadarMapScreen>
                     failedTileCount: _connectivity.pastStartupGrace
                         ? _tileStatus.failedCount
                         : 0,
-                    onRetryTiles: _retryTiles,
-                    onDismiss: _dismissBanner,
+                    onRetryTiles: _session.retryTiles,
+                    onDismiss: _session.dismissBanner,
                   ),
                 ),
                 ValueListenableBuilder<double>(
@@ -459,19 +296,10 @@ class _RadarMapScreenState extends State<RadarMapScreen>
         following: _follow,
         onShowDebug: _showDebug,
         onToggleRoute: _pickOrClearRoute,
-        onToggleLanguage: () {
-          _closures.toggleLanguage();
-          unawaited(saveEnglishPreference(_closures.english));
-        },
+        onToggleLanguage: _session.toggleLanguage,
         onToggleGreyscale: () => setState(() => _greyscale = !_greyscale),
         onShowClosures: _showList,
-        onRefresh: () {
-          // Re-key the tile layers too. That retries any tiles that errored,
-          // which flutter_map will not do by itself.
-          _retryTiles();
-          unawaited(_radar.load());
-          unawaited(_closures.refresh(force: true));
-        },
+        onRefresh: _session.refreshAll,
         onRecenter: () {
           _closures.clearPin();
           setState(() => _follow = true);
@@ -520,7 +348,7 @@ class _RadarMapScreenState extends State<RadarMapScreen>
       offlineDismissed: _connectivity.offlineDismissed,
       tileEpoch: _connectivity.tileEpoch,
       reconnectAttempt: _radar.reconnectAttempt,
-      tileCache: '${_tileClient.stats}',
+      tileCache: '${_session.tileClient.stats}',
       failedTileCount: _tileStatus.failedCount,
       lastTileError: _tileStatus.lastError,
       frames: _radar.frames,
@@ -560,7 +388,7 @@ class _RadarMapScreenState extends State<RadarMapScreen>
     onWeather: () => showWeatherSheet(
       context,
       at: point,
-      load: _forecast.fetch,
+      load: _session.forecast.fetch,
       onOpenSource: _open,
       // Japanese mode reads JMA verbatim, exactly like the closure list.
       translate: _closures.english
