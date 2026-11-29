@@ -135,9 +135,11 @@ the map to full colour.
 - `lib/route/gpx_route.dart`: GPX parsing and the route corridor.
 - `lib/translate/`: on-device translation of the closures and the weather
   report.
-- `lib/screens/radar_map_screen.dart`: the state and layer stack of the map
-  screen. Its widgets (frame controls, legend, closure and weather sheets,
-  banners, tile pulse) are in `lib/screens/radar_map/`.
+- `lib/screens/radar_map_screen.dart`: the camera, the sheets and the layout
+  of the map screen. Its widgets (frame controls, legend, closure and weather
+  sheets, banners, tile pulse) are in `lib/screens/radar_map/`.
+- `lib/screens/radar_map/map_session.dart`: the HTTP clients and the
+  controllers behind the screen, and how they recover from an outage.
 - `test/`: unit tests. The files in `test/fixtures/` are real captured API
   responses.
 - `tool/`
