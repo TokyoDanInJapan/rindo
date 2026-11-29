@@ -69,6 +69,24 @@ ClosureRepository _repo(DateTime now) => ClosureRepository(
 );
 
 void main() {
+  test('the gate dates were checked within the last 14 months', () {
+    final verified = seasonalGatesVerified;
+    final due = DateTime.utc(verified.year, verified.month + 14);
+    expect(
+      DateTime.now().toUtc().isBefore(due),
+      isTrue,
+      reason:
+          'The seasonal gates are due for their yearly check. Compare each '
+          'entry of seasonalGates with its sourceUrl, correct the dates, and '
+          'then set seasonalGatesVerified to the current month.',
+    );
+    expect(
+      verified.isAfter(DateTime.now().toUtc()),
+      isFalse,
+      reason: 'a date in the future would switch this check off',
+    );
+  });
+
   group('window materialisation', () {
     test('summer: next window is this Nov → next Apr, status scheduled', () {
       final now = DateTime(2026, 7, 14);
