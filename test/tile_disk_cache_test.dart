@@ -341,6 +341,53 @@ void main() {
     expect(total, lessThanOrEqualTo(360));
   });
 
+  test('a trim that comes too soon after the last one runs later, with no '
+      'further writes', () async {
+    final (_, cache) = build(maxBytes: 1000);
+    int total() => Directory(
+      '${root.path}/tiles',
+    ).listSync().whereType<File>().fold<int>(0, (n, f) => n + f.lengthSync());
+    Future<void> write(int i) => cache.write(
+      CachingTileClient.keyOf(12, 1, i),
+      _png,
+      expires: now,
+      lifetime: Duration.zero,
+    );
+
+    await cache.trim(force: true);
+    // Half a second short of the minute, so the writes below cannot trim yet.
+    now = now.add(const Duration(milliseconds: 59500));
+    for (var i = 0; i < 50; i++) {
+      await write(i);
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(total(), greaterThan(1000), reason: 'held back for now');
+    await _until(() => total() <= 900);
+  });
+
+  test('a trim that is due runs after enough writes', () async {
+    final (_, cache) = build(maxBytes: 1000);
+    await cache.trim(force: true);
+    now = now.add(const Duration(minutes: 2));
+    for (var i = 0; i < 50; i++) {
+      await cache.write(
+        CachingTileClient.keyOf(12, 1, i),
+        _png,
+        expires: now,
+        lifetime: Duration.zero,
+      );
+    }
+    final tiles = Directory('${root.path}/tiles');
+    await _until(
+      () =>
+          tiles.listSync().whereType<File>().fold<int>(
+            0,
+            (n, f) => n + f.lengthSync(),
+          ) <=
+          900,
+    );
+  });
+
   test('no cache directory means no cache, not an error', () async {
     final cache = TileDiskCache(Future.error(StateError('no path')));
     final client = CachingTileClient(

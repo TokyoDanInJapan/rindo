@@ -36,9 +36,14 @@ class SeasonalGate {
   });
 }
 
-/// Curated from the prefectures' 2025–26 winter-closure notices, verified in
-/// July 2026. Update it once a year when the annual notices appear. The
-/// coordinates mark the pass itself.
+/// The month in which somebody last checked [seasonalGates] against the
+/// prefectures' notices. A test fails when this is too long ago, see
+/// test/seasonal_test.dart. Change it only after such a check.
+final seasonalGatesVerified = DateTime.utc(2026, 7);
+
+/// Curated from the prefectures' 2025–26 winter-closure notices. Update it
+/// once a year when the annual notices appear, and then update
+/// [seasonalGatesVerified]. The coordinates mark the pass itself.
 const seasonalGates = <SeasonalGate>[
   SeasonalGate(
     id: 'r292-shibu',
