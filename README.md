@@ -48,11 +48,15 @@ itself stacks JMA's transparent radar tiles over an OSM base map.
   Kit. The Japanese and English models download once, about 30 MB each, and
   then work offline. Japanese mode shows the original source text over
   CyclOSM. If a translation fails, the app shows the original Japanese.
+  The あ/EN button switches mode, and the app remembers the choice.
 - **Slow networks and offline use:** base-map tiles pulse softly while they
   download. A built-in outline of Japan and its prefecture borders sits
   beneath the tiles. `tool/prep_japan_outline.dart` generates this outline
   from GeoJSON. A slow or dead connection therefore leaves a usable map
-  skeleton instead of a grey void.
+  skeleton instead of a grey void. In Japanese mode the app also
+  keeps the CyclOSM tiles that it has shown. They still appear without a
+  connection. Where the exact zoom level is not stored, the app enlarges or
+  shrinks a stored tile of a nearby level. The English map cannot be stored.
 
   A tile that *fails* (because of a server error or a timeout) shows a
   broken-tile placeholder. To fetch the tile again, tap the placeholder, or

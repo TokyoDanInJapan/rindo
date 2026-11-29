@@ -14,6 +14,7 @@ import 'closure_presentation.dart';
 import 'closures_controller.dart';
 import 'disclaimer.dart';
 import 'radar_frame_controller.dart';
+import 'stored_tile.dart';
 import 'tile_pulse.dart';
 
 /// The full map: prefecture skeleton, base tiles, stacked radar frames, the
@@ -32,6 +33,10 @@ class RadarMapView extends StatefulWidget {
   /// Shared, deadline-guarded client for every tile layer, owned by the
   /// screen (see tile_http_client.dart).
   final Client httpClient;
+
+  /// Stored CyclOSM tiles that stand in for a tile that has not arrived.
+  /// Japanese mode only: Esri tiles are never stored.
+  final StoredTileImages? storedTiles;
 
   /// The radar frames and the playback position. Only the radar layers
   /// listen to it. Playback moves the frame every 750 ms, and rebuilding the
@@ -70,6 +75,7 @@ class RadarMapView extends StatefulWidget {
     required this.mapController,
     required this.closures,
     required this.httpClient,
+    this.storedTiles,
     required this.radar,
     required this.tileEpoch,
     required this.greyscale,
@@ -95,6 +101,10 @@ class RadarMapView extends StatefulWidget {
   /// second, which is well over this delay, so riding along still loads
   /// promptly.
   static const _settleDelay = Duration(milliseconds: 250);
+
+  /// How long a tile may load before a stored one stands in for it. In a dead
+  /// zone a request can hang for many seconds before it fails.
+  static const _storedTileDelay = Duration(seconds: 2);
 
   static const _cyclosmUrl =
       'https://{s}.tile-cyclosm.openstreetmap.fr/cyclosm/{z}/{x}/{y}.png';
@@ -221,31 +231,51 @@ class _RadarMapViewState extends State<RadarMapView> {
   /// offscreen texture cannot be allocated. The old per-tile ColorFiltered,
   /// and a FadeTransition for the loading pulse, were exactly such layers.
   Widget _pulsingTile(BuildContext context, Widget tile, TileImage image) {
-    if (image.loadError) {
-      return GestureDetector(
-        onTap: widget.onRetryTiles,
-        child: Container(
-          decoration: BoxDecoration(
-            color: Colors.blueGrey.withValues(alpha: 0.10),
-            border: Border.all(
-              color: Colors.blueGrey.withValues(alpha: 0.25),
-              width: 0.5,
-            ),
-          ),
-          child: Center(
-            child: Icon(
-              Icons.refresh,
-              size: 22,
-              color: Colors.blueGrey.withValues(alpha: 0.55),
-            ),
-          ),
-        ),
-      );
-    }
+    final failed = image.loadError;
     final t = widget.greyscale ? _greyTile(image) : tile;
-    if (image.loadFinishedAt != null) return t;
-    return Stack(fit: StackFit.expand, children: [const TilePulse(), t]);
+    if (!failed && image.loadFinishedAt != null) return t;
+    // A stored tile of another zoom, if there is one, rather than a blank. A
+    // failed tile still counts as failed and is still retried by a tap, so
+    // the warning and the recovery are the same either way.
+    final storedTiles = widget.closures.english ? null : widget.storedTiles;
+    final stored = storedTiles == null
+        ? null
+        : StoredTile(
+            key: const ValueKey('stored'),
+            images: storedTiles,
+            at: image.coordinates,
+            delay: failed ? Duration.zero : RadarMapView._storedTileDelay,
+            filter: widget.greyscale ? RadarMapView._greyscale : null,
+          );
+    return GestureDetector(
+      onTap: failed ? widget.onRetryTiles : null,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (failed) _brokenTile else const TilePulse(),
+          ?stored,
+          if (!failed) t,
+        ],
+      ),
+    );
   }
+
+  static final _brokenTile = Container(
+    decoration: BoxDecoration(
+      color: Colors.blueGrey.withValues(alpha: 0.10),
+      border: Border.all(
+        color: Colors.blueGrey.withValues(alpha: 0.25),
+        width: 0.5,
+      ),
+    ),
+    child: Center(
+      child: Icon(
+        Icons.refresh,
+        size: 22,
+        color: Colors.blueGrey.withValues(alpha: 0.55),
+      ),
+    ),
+  );
 
   /// The tile as flutter_map draws it, with its fade-in, but in greyscale.
   ///

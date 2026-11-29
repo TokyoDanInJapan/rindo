@@ -29,7 +29,9 @@ import 'radar_map/map_fab_stack.dart';
 import 'radar_map/radar_frame_controller.dart';
 import 'radar_map/radar_legend.dart';
 import 'radar_map/radar_map_view.dart';
+import 'radar_map/stored_tile.dart';
 import 'radar_map/weather_sheet.dart';
+import '../translate/language_preference.dart';
 import '../net/tile_disk_cache.dart';
 import '../net/tile_http_client.dart';
 import '../net/tile_status.dart';
@@ -38,7 +40,10 @@ import '../net/tile_status.dart';
 /// closures overlaid. One screen, plain setState. The widgets live in
 /// `radar_map/`, and this file owns the state and the layer stack.
 class RadarMapScreen extends StatefulWidget {
-  const RadarMapScreen({super.key});
+  const RadarMapScreen({super.key, this.english});
+
+  /// The saved language choice, or null to follow the phone.
+  final bool? english;
 
   @override
   State<RadarMapScreen> createState() => _RadarMapScreenState();
@@ -72,6 +77,7 @@ class _RadarMapScreenState extends State<RadarMapScreen>
     MonitoredClient(tileHttpClient(), _assets),
     _tileCache,
   );
+  late final _storedTiles = StoredTileImages(_tileCache);
 
   // Shared client for the JSON and XML feeds: JMA targetTimes and the closures
   // sources. Each fetch has its own deadline, but a deadline only stops the
@@ -95,6 +101,7 @@ class _RadarMapScreenState extends State<RadarMapScreen>
   late final ClosuresController _closures = ClosuresController(
     vsync: this,
     repository: ClosureRepository(client: _apiClient),
+    english: widget.english,
   );
 
   // Greyscale base map by default, like JMA's own nowcast page, so that the
@@ -356,6 +363,7 @@ class _RadarMapScreenState extends State<RadarMapScreen>
             mapController: _mapController,
             closures: _closures,
             httpClient: _tileClient,
+            storedTiles: _storedTiles,
             radar: _radar,
             tileEpoch: _connectivity.tileEpoch,
             greyscale: _greyscale,
@@ -451,7 +459,10 @@ class _RadarMapScreenState extends State<RadarMapScreen>
         following: _follow,
         onShowDebug: _showDebug,
         onToggleRoute: _pickOrClearRoute,
-        onToggleLanguage: _closures.toggleLanguage,
+        onToggleLanguage: () {
+          _closures.toggleLanguage();
+          unawaited(saveEnglishPreference(_closures.english));
+        },
         onToggleGreyscale: () => setState(() => _greyscale = !_greyscale),
         onShowClosures: _showList,
         onRefresh: () {

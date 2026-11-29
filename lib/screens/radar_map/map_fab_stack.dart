@@ -37,6 +37,13 @@ class MapFabStack extends StatelessWidget {
     required this.onRecenter,
   });
 
+  static TextSpan _language(String label, {required bool active}) => TextSpan(
+    text: label,
+    style: active
+        ? const TextStyle(fontWeight: FontWeight.w900)
+        : TextStyle(color: Colors.blueGrey.withValues(alpha: 0.55)),
+  );
+
   @override
   Widget build(BuildContext context) {
     // Lifted clear of the corner, so that the mandatory attribution control
@@ -70,9 +77,20 @@ class MapFabStack extends StatelessWidget {
                 ? 'Show the original Japanese'
                 : 'Translate to English',
             onPressed: onToggleLanguage,
-            child: Text(
-              english ? 'EN' : 'あ',
-              style: const TextStyle(fontWeight: FontWeight.bold),
+            // Both languages, with the current one picked out. A single label
+            // read as either the language in use or the one a tap gives.
+            child: Text.rich(
+              TextSpan(
+                children: [
+                  _language('あ', active: !english),
+                  const TextSpan(text: ' '),
+                  _language('EN', active: english),
+                ],
+              ),
+              semanticsLabel: english
+                  ? 'Language: English'
+                  : 'Language: Japanese',
+              style: const TextStyle(fontSize: 13),
             ),
           ),
           const SizedBox(height: 8),
