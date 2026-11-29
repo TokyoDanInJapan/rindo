@@ -1,12 +1,19 @@
 import 'package:flutter/material.dart';
 
 import 'screens/radar_map_screen.dart';
+import 'translate/language_preference.dart';
 
-void main() => runApp(const RindoApp());
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  runApp(RindoApp(english: await loadEnglishPreference()));
+}
 
 /// Root widget: the Material theme plus the single map screen.
 class RindoApp extends StatelessWidget {
-  const RindoApp({super.key});
+  const RindoApp({super.key, this.english});
+
+  /// The saved language choice, or null to follow the phone.
+  final bool? english;
 
   @override
   Widget build(BuildContext context) {
@@ -16,7 +23,7 @@ class RindoApp extends StatelessWidget {
         colorScheme: ColorScheme.fromSeed(seedColor: Colors.blueGrey),
         useMaterial3: true,
       ),
-      home: const RadarMapScreen(),
+      home: RadarMapScreen(english: english),
     );
   }
 }

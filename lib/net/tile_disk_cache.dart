@@ -63,8 +63,11 @@ class CachingTileClient extends BaseClient {
     final [z, x, y] = segs.sublist(segs.length - 3);
     final yNum = y.split('.').first;
     if ([z, x, yNum].any((s) => int.tryParse(s) == null)) return null;
-    return 'cyclosm-$z-$x-$yNum';
+    return keyOf(int.parse(z), int.parse(x), int.parse(yNum));
   }
+
+  /// The cache key of the CyclOSM tile at [z]/[x]/[y].
+  static String keyOf(int z, int x, int y) => 'cyclosm-$z-$x-$y';
 
   @override
   Future<StreamedResponse> send(BaseRequest request) async {

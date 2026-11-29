@@ -259,11 +259,11 @@ void main() {
       );
       expect(find.byType(FloatingActionButton), findsNWidgets(7));
       expect(find.text('7'), findsOneWidget); // the closures badge
-      expect(find.text('EN'), findsOneWidget);
+      expect(find.bySemanticsLabel('Language: English'), findsOneWidget);
 
       await t.tap(find.byIcon(Icons.bug_report_outlined));
       await t.tap(find.byIcon(Icons.route_outlined));
-      await t.tap(find.text('EN'));
+      await t.tap(find.byTooltip('Show the original Japanese'));
       await t.tap(find.byIcon(Icons.palette_outlined));
       await t.tap(find.byIcon(Icons.report_gmailerrorred));
       await t.tap(find.byIcon(Icons.refresh));
@@ -302,7 +302,7 @@ void main() {
         ),
       );
       expect(find.byIcon(Icons.route), findsOneWidget); // filled = loaded
-      expect(find.text('あ'), findsOneWidget);
+      expect(find.bySemanticsLabel('Language: Japanese'), findsOneWidget);
       expect(find.byType(CircularProgressIndicator), findsOneWidget);
       expect(find.byIcon(Icons.location_searching), findsOneWidget);
       // Badge hidden at zero.
