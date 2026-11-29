@@ -31,6 +31,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+          # Maven Central limits how often a runner may download, and a build
+          # with nothing cached has failed on that (429). The key follows the
+          # Gradle files, not pubspec.lock, so a plugin update downloads only
+          # what is new rather than everything.
+          cache: gradle
 
       # Pinned to the version this repo builds with locally.
       - name: Set up Flutter
