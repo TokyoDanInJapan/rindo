@@ -13,7 +13,7 @@ dependencies:
   flutter_map: ^8.3.2
   geolocator: ^14.1.2
   google_mlkit_translation: ^0.15.1
-  http: ^1.6.0
+  http: ^1.7.0
   latlong2: ^0.10.1
   meta: ^1.18.0
   path_provider: ^2.1.6
